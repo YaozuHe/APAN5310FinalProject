@@ -1,0 +1,39 @@
+Schema created
+5 files, 82,803 rows, 21 columns
+borough                         5 rows loaded
+neighborhood                  255 rows loaded
+tax_class                       4 rows loaded
+tax_subclass                   10 rows loaded
+building_class_category        44 rows loaded
+building_class                162 rows loaded
+tax_lot                    67,516 rows loaded
+lot_building_class         81,406 rows loaded
+agent                          10 rows loaded
+sale                       82,803 rows loaded
+                              check     database       source status
+                sales = source rows        82803        82803   PASS
+tax lots = unique borough/block/lot        67516        67516   PASS
+neighborhoods = unique name/borough          255          255   PASS
+                   total sale price 127335446192 127335446192   PASS
+                 sales in borough 1        19484        19484   PASS
+                 sales in borough 2         6507         6507   PASS
+                 sales in borough 3        23044        23044   PASS
+                 sales in borough 4        26507        26507   PASS
+                 sales in borough 5         7261         7261   PASS
+             sales with tax class 1        39708        39708   PASS
+             sales with tax class 2        37281        37281   PASS
+             sales with tax class 4         5814         5814   PASS
+  building class at sale mismatches            0            0   PASS
+
+All checks passed
+ borough_name         building_class_category  sales avg_price
+        Bronx         01 ONE FAMILY DWELLINGS    815    758661
+        Bronx 13 CONDOS - ELEVATOR APARTMENTS    243    323496
+     Brooklyn         01 ONE FAMILY DWELLINGS   1837   1492537
+     Brooklyn 13 CONDOS - ELEVATOR APARTMENTS   1822   1873035
+    Manhattan         01 ONE FAMILY DWELLINGS    126  10021112
+    Manhattan 13 CONDOS - ELEVATOR APARTMENTS   5802   4489205
+       Queens         01 ONE FAMILY DWELLINGS   4484    919293
+       Queens 13 CONDOS - ELEVATOR APARTMENTS   2151   2189521
+Staten Island         01 ONE FAMILY DWELLINGS   2432    776049
+Staten Island 13 CONDOS - ELEVATOR APARTMENTS    114    721818
