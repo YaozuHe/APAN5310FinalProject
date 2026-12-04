@@ -1,6 +1,7 @@
 -- =====================================================================
--- APAN 5310 - Group 7 - Project Checkpoint 3
+-- APAN 5310 - Group 7 - Final Project
 -- Dream Homes NYC - Database Schema (PostgreSQL)
+-- (Checkpoint 3 schema + data_load table for monthly updates)
 -- Team: Jiayu Shi, Tianyang Gu, Yaozu He, Shaobo Shi
 --
 -- Data source: NYC Department of Finance, Rolling Sales files for all
@@ -19,6 +20,8 @@
 --   * tax lot + date -> building class at time of sale   (several co-op units of one lot can sell
 --     on the same day; they always carry the same class)               => lot_building_class
 --   * apartment, price, date and agent depend on the sale             => sale
+--   * load id -> file names, load time, row counts                     => data_load
+--     (one row per ETL run; every sale records which load brought it in)
 --
 -- Attributes not stored:
 --   * TAX CLASS AT TIME OF SALE  - determined by the building class category
@@ -138,6 +141,19 @@ CREATE TABLE agent (
     UNIQUE (first_name, last_name)
 );
 
+-- One row per ETL run: the first full load, then one per monthly update
+CREATE TABLE data_load (
+    load_id        integer,
+    load_type      varchar(10)  NOT NULL,
+    file_names     varchar(300) NOT NULL,
+    loaded_at      timestamp    NOT NULL,
+    rows_in_files  integer      NOT NULL,
+    new_sales      integer      NOT NULL,
+    PRIMARY KEY (load_id),
+    CHECK (load_type IN ('full', 'update')),
+    CHECK (rows_in_files >= 0 AND new_sales >= 0)
+);
+
 -- One row per recorded sale. A $0 sale is a transfer without cash consideration (DOF glossary).
 CREATE TABLE sale (
     sale_id           integer,
@@ -146,10 +162,12 @@ CREATE TABLE sale (
     sale_price        numeric(12,2) NOT NULL,
     sale_date         date          NOT NULL,
     agent_id          integer       NOT NULL,
+    load_id           integer       NOT NULL,
     PRIMARY KEY (sale_id),
     -- the lot's building class on the sale date must be recorded
     FOREIGN KEY (tax_lot_id, sale_date) REFERENCES lot_building_class (tax_lot_id, effective_date),
     FOREIGN KEY (agent_id)              REFERENCES agent (agent_id),
+    FOREIGN KEY (load_id)               REFERENCES data_load (load_id),
     CHECK (sale_price >= 0),
     CHECK (sale_date >= date '2003-01-01')
 );
@@ -172,6 +190,7 @@ CREATE INDEX tax_lot_neighborhood_index ON tax_lot (neighborhood_id);
 CREATE INDEX sale_tax_lot_index         ON sale (tax_lot_id);
 CREATE INDEX sale_date_index            ON sale (sale_date);
 CREATE INDEX sale_agent_index           ON sale (agent_id);
+CREATE INDEX sale_load_index            ON sale (load_id);
 
 
 -- =====================================================================

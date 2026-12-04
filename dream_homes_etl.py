@@ -1,38 +1,38 @@
 # =====================================================================
-# APAN 5310 - Group 7 - Project Checkpoint 4
-# Dream Homes NYC - ETL script (Python)
+# APAN 5310 - Group 7 - Final Project
+# Dream Homes NYC - full ETL load (Python)
 # Team: Jiayu Shi, Tianyang Gu, Yaozu He, Shaobo Shi
 #
-#   Extract   : the five NYC Department of Finance Rolling Sales files
+#   Extract   : the five NYC Department of Finance Rolling Sales files in data/
 #               (rollingsales_manhattan/bronx/brooklyn/queens/statenisland.xlsx)
-#   Transform : clean values, split the flat file into our 11 tables (3NF),
+#   Transform : clean values, split the flat file into our 12 tables (3NF),
 #               add the made-up agent names
 #   Load      : write the tables to PostgreSQL, parent tables before child tables
 #   Validate  : compare row counts and totals in the database with the source files
 #
-# Packages: pandas, sqlalchemy, psycopg2, openpyxl (to read .xlsx)
-# Tested with pandas 3.0 + SQLAlchemy 2.1. Note: pandas 2.2 and later need SQLAlchemy 2.x
-# for to_sql(); the queries use text(), so the script also runs on SQLAlchemy 1.4 with an
-# older pandas.
+# This script builds the database from scratch (it drops and recreates every table).
+# For monthly updates use dream_homes_update.py, which only adds new sales.
 #
-# Before running: create an empty database called dream_homes (e.g. in pgAdmin)
-# and put this script, dream_homes_schema.sql and a folder "data" with the
-# five Excel files in the same place.
+# Packages: pandas, sqlalchemy, psycopg2, openpyxl
+# Run: python dream_homes_etl.py   (the database dream_homes must exist)
 # =====================================================================
 
-import glob
+import os
+
 import numpy as np
 import pandas as pd
 from sqlalchemy import create_engine, text
 
+from etl_common import (AGENTS, HERE, clean, connection_url, find_files, read_rolling_sales,
+                        tax_lot_columns, tax_lot_rows)
+
 
 # %% 0. Settings and connection ---------------------------------------
-DATA_FOLDER = './data'
-SCHEMA_FILE = 'dream_homes_schema.sql'
+DATA_FOLDER = os.path.join(HERE, 'data')
+SCHEMA_FILE = os.path.join(HERE, 'dream_homes_schema.sql')
 
-# "+psycopg2" names the driver explicitly (newer SQLAlchemy defaults to psycopg 3)
-conn_url = 'postgresql+psycopg2://postgres:pwd4APAN5310@localhost/dream_homes'
-engine = create_engine(conn_url)
+# Login comes from db_config.json (written by run_setup.py); "+psycopg2" names the driver
+engine = create_engine(connection_url())
 
 
 def run_query(stmt):
@@ -55,10 +55,10 @@ reset_stmt = """
     DROP VIEW IF EXISTS market_sale, sale_detail CASCADE;
     DROP TABLE IF EXISTS sale_price_audit, sale, agent, lot_building_class, tax_lot,
                          building_class, building_class_category, tax_subclass,
-                         tax_class, neighborhood, borough CASCADE;
-    DROP FUNCTION IF EXISTS set_null_apartment(), log_sale_price_change();
+                         tax_class, neighborhood, borough, data_load CASCADE;
+    DROP FUNCTION IF EXISTS set_null_apartment(), log_sale_price_change(), borough_report(varchar);
 """
-with open(SCHEMA_FILE) as f:
+with open(SCHEMA_FILE, encoding='utf-8') as f:
     schema_stmt = f.read()
 
 # The schema file is sent through a plain psycopg2 cursor: it holds several statements,
@@ -74,39 +74,16 @@ print('Schema created')
 
 
 # %% 2. Extract: read and stack the five borough files -----------------
-# Each file has 4 lines of notes above the header, so the header is row 5 (header=4).
-files = sorted(glob.glob(f'{DATA_FOLDER}/*rollingsales_*.xlsx'))
-df = pd.concat([pd.read_excel(f, header=4) for f in files], ignore_index=True)
+files = find_files(DATA_FOLDER)
+df = read_rolling_sales(files)
 print(f'{len(files)} files, {df.shape[0]:,} rows, {df.shape[1]} columns')
 
 
-# %% 3. Transform: clean the flat file ----------------------------------
-# 3.1 Column names and text values carry extra spaces in the source files
-df.columns = [c.strip() for c in df.columns]
-text_cols = ['NEIGHBORHOOD', 'BUILDING CLASS CATEGORY', 'ADDRESS', 'APARTMENT NUMBER',
-             'TAX CLASS AT PRESENT', 'BUILDING CLASS AT PRESENT', 'BUILDING CLASS AT TIME OF SALE']
-for c in text_cols:
-    df[c] = df[c].astype('string').str.strip()
+# %% 3. Transform: clean the flat file (rules in etl_common.clean) ------
+df = clean(df)
 
-# Fixed row order so IDs and agent assignment are the same every run
-df = df.sort_values(['BOROUGH', 'NEIGHBORHOOD', 'BLOCK', 'LOT', 'SALE DATE'],
-                    kind='stable').reset_index(drop=True)
-
-# 3.2 Co-op sales put the apartment in the address ("150 WEST 55TH STREET, 5A").
-#     Split it: the street belongs to the tax lot, the unit belongs to the sale.
-parts = df['ADDRESS'].str.extract(r'^(.*?),\s*(.+)$')
-df['STREET ADDRESS'] = parts[0].fillna(df['ADDRESS']).str.strip()
-df['UNIT'] = df['APARTMENT NUMBER'].fillna(parts[1].str.strip())
-
-# 3.3 Values that mean "missing" in the source become NULL
-df['YEAR BUILT'] = df['YEAR BUILT'].where(df['YEAR BUILT'] >= 1600)          # e.g. 0 or 35
-df['ZIP CODE'] = df['ZIP CODE'].where(df['ZIP CODE'] > 0)
-df['LAND SQUARE FEET'] = df['LAND SQUARE FEET'].where(df['LAND SQUARE FEET'] > 0)
-df['GROSS SQUARE FEET'] = df['GROSS SQUARE FEET'].where(df['GROSS SQUARE FEET'] > 0)
-
-# 3.4 Made-up agents (the only non-source data), fixed seed so results repeat
-agents = ['Emily Carter', 'Daniel Brooks', 'Sophia Martinez', 'Michael Chen', 'Olivia Bennett',
-          'James Rivera', 'Ava Thompson', 'Ethan Patel', 'Grace Kim', 'Lucas Moreno']
+# Made-up agents, fixed seed so results repeat
+agents = AGENTS
 df['AGENT NAME'] = np.random.default_rng(5310).choice(agents, len(df))
 
 
@@ -141,13 +118,12 @@ tax_subclass = pd.DataFrame({'tax_subclass_code': subclasses,
                              'tax_class_code': [s[0] for s in subclasses]})
 load_table(tax_subclass, 'tax_subclass')
 
-# 4.5 building_class_category: "01 ONE FAMILY DWELLINGS" -> code '01' + name.
-#     The category also fixes the tax class at time of sale (checked below).
-cat = df['BUILDING CLASS CATEGORY'].str.extract(r'^(\d{2})\s+(.*)$')
-cat.columns = ['category_code', 'category_name']
-cat['tax_class_code'] = df['TAX CLASS AT TIME OF SALE'].astype(str)
-df['category_code'] = cat['category_code']
-category = cat.drop_duplicates().sort_values('category_code').reset_index(drop=True)
+# 4.5 building_class_category: code '01' + name; the category also fixes the
+#     tax class at time of sale (checked below)
+category = pd.DataFrame({'category_code': df['category_code'],
+                         'category_name': df['category_name'],
+                         'tax_class_code': df['TAX CLASS AT TIME OF SALE'].astype(str)})
+category = category.drop_duplicates().sort_values('category_code').reset_index(drop=True)
 assert category['category_code'].is_unique, 'A category has more than one tax class'
 load_table(category, 'building_class_category')
 
@@ -163,26 +139,12 @@ load_table(building_class, 'building_class')
 # One row per borough + block + lot. If the same lot appears in several sales,
 # its descriptive values are taken from the most recent sale.
 lot_key = ['BOROUGH', 'BLOCK', 'LOT']
-lots = (df.sort_values('SALE DATE', kind='stable')
-          .groupby(lot_key, as_index=False).tail(1)
-          .sort_values(lot_key).reset_index(drop=True))
+lots = tax_lot_rows(df)
 lots['tax_lot_id'] = range(1, len(lots) + 1)
 
-tax_lot = pd.DataFrame({
-    'tax_lot_id': lots['tax_lot_id'],
-    'borough_id': lots['BOROUGH'],
-    'block': lots['BLOCK'],
-    'lot': lots['LOT'],
-    'neighborhood_id': lots['neighborhood_id'],
-    'street_address': lots['STREET ADDRESS'],
-    'zip_code': lots['ZIP CODE'].astype('Int64').astype('string').str.zfill(5),
-    'year_built': lots['YEAR BUILT'].astype('Int64'),
-    'land_square_feet': lots['LAND SQUARE FEET'].astype('Int64'),
-    'gross_square_feet': lots['GROSS SQUARE FEET'].astype('Int64'),
-    'residential_units': lots['RESIDENTIAL UNITS'].astype('Int64'),
-    'commercial_units': lots['COMMERCIAL UNITS'].astype('Int64'),
-    'tax_subclass_code_present': lots['TAX CLASS AT PRESENT'],
-    'building_class_code_present': lots['BUILDING CLASS AT PRESENT']})
+tax_lot = tax_lot_columns(lots)
+tax_lot.insert(0, 'tax_lot_id', lots['tax_lot_id'])
+tax_lot.insert(4, 'neighborhood_id', lots['neighborhood_id'])
 load_table(tax_lot, 'tax_lot')
 
 df = df.merge(lots[lot_key + ['tax_lot_id']], on=lot_key, how='left')
@@ -200,7 +162,13 @@ lot_building_class['effective_date'] = lot_building_class['effective_date'].dt.d
 load_table(lot_building_class, 'lot_building_class')
 
 
-# %% 7. Load: agent and sale -----------------------------------------------
+# %% 7. Load: data_load, agent and sale --------------------------------------
+data_load = pd.DataFrame({'load_id': [1], 'load_type': ['full'],
+                          'file_names': [', '.join(os.path.basename(f) for f in files)],
+                          'loaded_at': [pd.Timestamp.now().floor('s')],
+                          'rows_in_files': [len(df)], 'new_sales': [len(df)]})
+load_table(data_load, 'data_load')
+
 agent = pd.DataFrame({'agent_id': range(1, len(agents) + 1),
                       'first_name': [a.split()[0] for a in agents],
                       'last_name': [a.split()[1] for a in agents]})
@@ -213,7 +181,8 @@ sale = pd.DataFrame({'sale_id': range(1, len(df) + 1),
                      'apartment_number': df['UNIT'],
                      'sale_price': df['SALE PRICE'],
                      'sale_date': df['SALE DATE'].dt.date,
-                     'agent_id': df['agent_id']})
+                     'agent_id': df['agent_id'],
+                     'load_id': 1})
 load_table(sale, 'sale')
 
 
