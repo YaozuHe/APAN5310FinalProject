@@ -39,6 +39,13 @@ If the download doesn't work, put the five `rollingsales_*.xlsx` files into `new
 `python dream_homes_update.py`. Adding `--dry-run` shows what would be added without changing
 anything.
 
+## Querying from Python
+
+Analysts don't have to use pgAdmin or Metabase. `analyst_python_example.ipynb` connects with
+SQLAlchemy, calls `borough_report()`, works on the results in pandas, draws a chart and saves a
+CSV. It needs `matplotlib` and Jupyter on top of the setup packages
+(`pip install matplotlib notebook`).
+
 ## Files
 
 - `dream_homes_schema.sql`: the 12 tables, constraints, triggers and views
@@ -48,9 +55,10 @@ anything.
 - `analyst_queries.sql`: views for analysts, the `borough_report()` function and queries Q1-Q13
 - `performance_access.sql`: materialized views for the dashboard, an index and user roles
 - `build_metabase_dashboard.py`: creates the dashboard and saves the queries in Metabase
+- `analyst_python_example.ipynb`: an analyst querying the database from Python (pandas + a chart)
+- `docs/executive_dashboard.pdf`: the Metabase dashboard exported to PDF
 - `docs/`: ERD (also on [Lucidchart](https://lucid.app/lucidchart/49318898-bdff-4635-be04-b9d1ac01e10a/edit?invitationId=inv_b6f6c5d2-a1b6-4d29-976b-eb00ed81f97c))
 - `data/`: the original DOF files
-- `checkpoints/`: what we handed in at earlier checkpoints
 
 Setup saves your database login in `db_config.json` so the monthly update can run on its own.
 That file is in `.gitignore`.
