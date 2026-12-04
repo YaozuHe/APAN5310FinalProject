@@ -25,7 +25,7 @@ source ~/apan5310-venv/bin/activate
 python run_setup.py
 ```
 
-It asks for your PostgreSQL and Metabase logins, creates the `dream_homes` database, loads
+Change the folder and environment name to what you have on your computer. It asks for your PostgreSQL and Metabase logins, creates the `dream_homes` database, loads
 everything in `data/`, runs the SQL files and builds the dashboard. Takes about 2 minutes and
 can be re-run.
 
